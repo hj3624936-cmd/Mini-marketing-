@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>أمان إلكترونيكس - Firebase Sync</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>body{font-family:system-ui,-apple-system,sans-serif}</style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen pb-20">
+
+  <header class="bg-slate-900 text-white p-3.5 shadow-md sticky top-0 z-30 flex items-center justify-between gap-2">
+    <div class="flex items-center gap-2 min-w-0">
+      <h1 class="text-base font-bold truncate">أمان إلكترونيكس</h1>
+      <span id="syncStatus" class="text-[10px] px-2 py-0.5 rounded-full bg-slate-700 text-slate-200 whitespace-nowrap">محلي</span>
+    </div>
+    <button onclick="openSettings()" class="bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg text-sm font-bold flex items-center gap-1 shrink-0">
+      ⚙️ الإعدادات
+    </button>
+  </header>
+
+  <!-- نافذة الترس (الإعدادات والقوائم المحمية + Firebase) -->
+  <div id="settingsModal" class="hidden fixed inset-0 bg-black/60 z-40 flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-2xl p-4 space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b pb-2">
+        <h2 class="font-bold text-base">⚙️ الإعدادات والمزامنة</h2>
+        <button onclick="closeSettings()" class="text-slate-500 font-bold text-lg">✕</button>
+      </div>
+
+      <!-- إعدادات Firebase Realtime Database -->
+      <div class="bg-blue-50/70 p-3 rounded-xl border border-blue-200 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-sm font-bold text-blue-900">☁️ ربط Firebase (للمزامنة مع صديقك)</span>
+          <button onclick="syncFromFirebase(true)" class="text-[11px] bg-blue-600 text-white px-2.5 py-1 rounded-lg font-bold">مزامنة الآن</button>
+        </div>
+        <input id="fbUrlInput" type="url" dir="ltr" placeholder="https://your-project-default-rtdb.firebaseio.com"
+          class="w-full px-2.5 py-1.5 border rounded-lg text-xs bg-white" />
+        <input id="fbRoomInput" type="text" dir="ltr" placeholder="اسم المتجر (مثال: aman-electronics)"
+          class="w-full px-2.5 py-1.5 border rounded-lg text-xs bg-white" />
+        <button onclick="saveFirebaseSettings()" class="w-full bg-blue-700 text-white py-1.5 rounded-lg text-xs font-bold">
+          حفظ والاتصال بـ Firebase
+        </button>
+        <p class="text-[10px] text-slate-600">ضع نفس الرابط واسم المتجر في هاتفك وهاتف صديقك ليشتغل المخزون والأرشيف بينكما.</p>
+      </div>
+
+      <!-- حد النواقص -->
+      <div class="flex items-center justify-between bg-slate-50 p-2.5 rounded-xl border">
+        <span class="text-sm font-semibold">حد النواقص (Stock faible)</span>
+        <input id="lowStockLimit" type="number" min="1" value="3" class="w-16 px-2 py-1 border rounded text-center bg-white" />
+      </div>
+
+      <!-- إدارة أرقام الواتساب (محمية بكلمة مرور) -->
+      <div class="bg-slate-50 p-3 rounded-xl border space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-sm font-bold">💬 أرقام الواتساب (🔒 محمية)</span>
+          <label class="flex items-center gap-1 text-xs cursor-pointer">
+            <input id="waAutoSend" type="checkbox" class="accent-emerald-600" /> إرسال تلقائي
+          </label>
+        </div>
+        <div id="waList" class="space-y-1.5"></div>
+        <div class="flex gap-2 pt-1">
+          <input id="newWaInput" type="tel" dir="ltr" placeholder="2135XXXXXXXX" class="flex-1 px-2.5 py-1.5 border rounded-lg text-sm bg-white" />
+          <button onclick="addWaNumber()" class="bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold">+ إضافة</button>
+        </div>
+        <p class="text-[11px] text-slate-500">لا يمكن حذف أو تعديل أي رقم إلا بكلمة المرور.</p>
+      </div>
+
+      <!-- أزرار القوائم والنسخ الاحتياطي -->
+      <div class="grid grid-cols-3 gap-2">
+        <button onclick="changeArchivePassword()" class="bg-slate-100 hover:bg-slate-200 p-2 rounded-xl text-[11px] font-bold">🔑 الباسوورد</button>
+        <button onclick="exportData()" class="bg-slate-100 hover:bg-slate-200 p-2 rounded-xl text-[11px] font-bold">💾 تصدير</button>
+        <label class="bg-slate-100 hover:bg-slate-200 p-2 rounded-xl text-[11px] font-bold text-center cursor-pointer">
+          📂 استيراد
+          <input type="file" accept=".json" onchange="importData(event)" class="hidden" />
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <main class="max-w-3xl mx-auto p-3 space-y-3">
+    <!-- إحصائيات مختصرة -->
+    <section class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+      <div class="bg-white rounded-xl p-2.5 border"><p class="text-[11px] text-slate-500">المخزون</p><p id="totalValue" class="text-sm font-bold text-emerald-600">0 دج</p></div>
+      <div class="bg-white rounded-xl p-2.5 border"><p class="text-[11px] text-slate-500">مبيعات اليوم</p><p id="todaySales" class="text-sm font-bold text-blue-600">0 دج</p></div>
+      <div class="bg-white rounded-xl p-2.5 border"><p class="text-[11px] text-slate-500">القطع</p><p id="totalQty" class="text-sm font-bold">0</p></div>
+      <div class="bg-white rounded-xl p-2.5 border"><p class="text-[11px] text-slate-500">Stock faible</p><p id="lowStockCount" class="text-sm font-bold text-red-600">0</p></div>
+    </section>
+
+    <!-- بطاقة معاينة آخر بيع يدوي (تُظهر صورة المنتج بدون تصوير) -->
+    <div id="lastManualSaleCard" class="hidden flex items-center gap-3 p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 text-xs">
+      <img id="lastSaleImg" src="" alt="" class="hidden w-14 h-14 rounded-lg object-cover border bg-white shrink-0" />
+      <div id="lastSaleFallback" class="hidden w-14 h-14 rounded-lg bg-slate-200 flex items-center justify-center text-lg shrink-0">📦</div>
+      <div class="min-w-0 flex-1">
+        <p class="font-bold text-emerald-900">تم بيع قطعة واحدة يدوياً</p>
+        <p id="lastSaleText" class="text-slate-700 truncate"></p>
+      </div>
+      <button onclick="document.getElementById('lastManualSaleCard').classList.add('hidden')" class="text-slate-500 font-bold px-1.5">✕</button>
+    </div>
+
+    <!-- التبويبات -->
+    <div class="flex bg-white p-1 rounded-xl border gap-1 text-xs font-semibold">
+      <button onclick="setTab('sell')" id="tab-sell" class="flex-1 py-2 rounded-lg bg-slate-900 text-white">📸 بيع <span id="cartBadge" class="bg-white/20 px-1 rounded-full">0</span></button>
+      <button onclick="setTab('all')" id="tab-all" class="flex-1 py-2 rounded-lg text-slate-600">السلع</button>
+      <button onclick="setTab('low')" id="tab-low" class="flex-1 py-2 rounded-lg text-slate-600">النواقص</button>
+      <button onclick="setTab('add')" id="tab-add" class="flex-1 py-2 rounded-lg text-slate-600">+ إضافة</button>
+      <button onclick="setTab('archive')" id="tab-archive" class="flex-1 py-2 rounded-lg text-slate-600">🔒 الأرشيف</button>
+    </div>
+
+    <!-- الكاميرا -->
+    <section id="cameraBox" class="bg-slate-900 text-white rounded-2xl p-3 space-y-2 text-center">
+      <video id="video" autoplay playsinline class="w-full max-h-56 rounded-xl bg-black mx-auto object-cover hidden"></video>
+      <img id="previewImg" src="" class="hidden mx-auto w-20 h-20 rounded-xl object-cover border-2 border-emerald-400" />
+      <p id="camStatus" class="text-xs text-slate-300"></p>
+      <div class="flex justify-center gap-2">
+        <button id="startCamBtn" onclick="startCamera()" class="bg-blue-600 px-3 py-1.5 rounded-lg text-xs font-bold">📷 فتح الكاميرا</button>
+        <button id="snapSellBtn" onclick="captureForCart()" class="hidden bg-amber-500 text-slate-950 px-3 py-1.5 rounded-lg text-xs font-bold">➕ مسح للسلة</button>
+        <button id="snapAddBtn" onclick="captureForAdd()" class="hidden bg-emerald-600 px-3 py-1.5 rounded-lg text-xs font-bold">📸 التقاط صورة</button>
+      </div>
+    </section>
+
+    <!-- المطابقات -->
+    <section id="sellMatchesSection" class="hidden bg-white rounded-2xl p-3 border space-y-2">
+      <div id="matchResults" class="space-y-2"></div>
+    </section>
+
+    <!-- سلة التدقيق -->
+    <section id="auditCartSection" class="hidden bg-white rounded-2xl p-3 border space-y-2">
+      <div class="flex items-center justify-between flex-wrap gap-1">
+        <h2 class="font-bold text-sm">سلة التدقيق</h2>
+        <div class="flex gap-1">
+          <button onclick="sendLastInvoiceToWhatsApp()" id="waLastBtn" class="hidden text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-1 rounded font-bold">💬 إرسال</button>
+          <button onclick="undoLastInvoiceProtected()" id="undoInvoiceBtn" class="hidden text-[11px] bg-slate-100 px-2 py-1 rounded font-bold">🔒 تراجع</button>
+          <button onclick="clearCart()" id="clearCartBtn" class="hidden text-[11px] bg-red-50 text-red-600 px-2 py-1 rounded font-bold">تفريغ</button>
+        </div>
+      </div>
+      <div class="flex gap-1.5">
+        <select id="manualItemSelect" class="flex-1 px-2 py-1.5 border rounded-lg text-xs bg-white"></select>
+        <button onclick="addManualToCart()" class="bg-slate-800 text-white px-3 rounded-lg text-xs font-bold">+</button>
+      </div>
+      <div id="cartItems" class="space-y-1.5"></div>
+      <div class="border-t pt-2 flex items-center justify-between">
+        <div><p class="text-[11px] text-slate-500">المجموع</p><p id="cartTotal" class="text-lg font-extrabold text-emerald-700">0 دج</p></div>
+        <button id="confirmInvoiceBtn" onclick="confirmInvoice()" disabled class="bg-emerald-600 disabled:bg-slate-300 text-white px-4 py-2 rounded-xl text-xs font-bold">تأكيد وأرشفة</button>
+      </div>
+      <p id="cartWarning" class="hidden text-xs text-red-600 font-bold"></p>
+    </section>
+
+    <!-- إضافة سلعة -->
+    <section id="section-add" class="hidden bg-white rounded-2xl p-3 border">
+      <form id="addForm" class="grid grid-cols-2 gap-2">
+        <input id="itemName" type="text" placeholder="اسم السلعة (اختياري)" class="col-span-2 px-3 py-2 border rounded-lg text-sm" />
+        <input id="itemPrice" type="number" min="0" step="any" required placeholder="السعر (دج) *" class="px-3 py-2 border rounded-lg text-sm" />
+        <input id="itemQty" type="number" min="0" required value="1" placeholder="الكمية *" class="px-3 py-2 border rounded-lg text-sm" />
+        <button type="submit" class="col-span-2 bg-emerald-600 text-white py-2 rounded-lg text-sm font-bold">حفظ السلعة</button>
+      </form>
+    </section>
+
+    <!-- قائمة السلع -->
+    <div id="listControls" class="hidden space-y-2">
+      <input id="searchInput" type="text" placeholder="بحث..." class="w-full bg-white px-3 py-2 rounded-xl border text-sm" />
+      <section id="itemsList" class="space-y-2"></section>
+    </div>
+
+    <!-- الأرشيف -->
+    <section id="section-archive" class="hidden bg-white rounded-2xl p-3 border space-y-3">
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <h2 class="font-bold text-sm">🔒 الأرشيف (<span id="archiveTotal">0 دج</span>)</h2>
+        <button id="unlockBtn" onclick="toggleArchiveLock()" class="text-xs bg-slate-900 text-white px-3 py-1.5 rounded-lg font-bold">🔓 فتح القفل</button>
+      </div>
+      <input id="archiveSearch" type="text" placeholder="بحث في الأرشيف..." class="w-full bg-slate-50 px-3 py-1.5 rounded-xl border text-xs" />
+      <div id="archiveList" class="space-y-2"></div>
+    </section>
+  </main>
+
+  <script>
+    const K = {
+      stock:'aman_s7', sales:'aman_sl7', inv:'aman_i7', arch:'aman_a7',
+      pass:'aman_p7', lim:'aman_l7', waList:'aman_wa_list7', waAuto:'aman_wa_auto7',
+      fbUrl:'aman_fb_url', fbRoom:'aman_fb_room'
+    };
+
+    let items = JSON.parse(localStorage.getItem(K.stock)||'[]'),
+        sales = JSON.parse(localStorage.getItem(K.sales)||'[]'),
+        invoices = JSON.parse(localStorage.getItem(K.inv)||'[]'),
+        archive = JSON.parse(localStorage.getItem(K.arch)||'[]'),
+        waNumbers = JSON.parse(localStorage.getItem(K.waList)||'[]'),
+        lowStockLimit = Number(localStorage.getItem(K.lim)||3),
+        fbUrl = (localStorage.getItem(K.fbUrl)||'').replace(/\/+$/,''),
+        fbRoom = (localStorage.getItem(K.fbRoom)||'aman-electronics').replace(/[^a-zA-Z0-9_-]/g,'-'),
+        archiveUnlocked = false, cart = [], currentTab = 'sell',
+        currentPhotoData = '', currentSignature = null, cameraStream = null;
+
+    const $ = id => document.getElementById(id);
+    const fmt = n => Number(n).toLocaleString('ar-DZ') + ' دج';
+
+    function setSyncBadge(text, ok=true){
+      const el = $('syncStatus');
+      el.textContent = text;
+      el.className = `text-[10px] px-2 py-0.5 rounded-full whitespace-nowrap ${ok ? 'bg-emerald-600 text-white' : 'bg-amber-600 text-white'}`;
+    }
+
+    function getFbEndpoint(){
+      return fbUrl ? `${fbUrl}/stores/${encodeURIComponent(fbRoom)}.json` : null;
+    }
+
+    async function pushToFirebase(){
+      const url = getFbEndpoint();
+      if(!url) return;
+      try{
+        const payload = {
+          items, sales, invoices, archive, waNumbers, lowStockLimit,
+          passHash: localStorage.getItem(K.pass) || '',
+          updatedAt: Date.now()
+        };
+        const res = await fetch(url, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if(res.ok) setSyncBadge('Firebase ✓', true);
+        else setSyncBadge('خطأ مزامنة', false);
+      }catch(e){
+        setSyncBadge('غير متصل', false);
+      }
+    }
+
+    async function syncFromFirebase(showAlert=false){
+      const url = getFbEndpoint();
+      if(!url){ if(showAlert) alert('أدخل رابط Firebase Realtime Database أولاً.'); return; }
+      try{
+        const res = await fetch(url);
+        if(!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        if(data){
+          items = Array.isArray(data.items) ? data.items : [];
+          sales = Array.isArray(data.sales) ? data.sales : [];
+          invoices = Array.isArray(data.invoices) ? data.invoices : [];
+          archive = Array.isArray(data.archive) ? data.archive : [];
+          waNumbers = Array.isArray(data.waNumbers) ? data.waNumbers : [];
+          if(data.lowStockLimit) lowStockLimit = Number(data.lowStockLimit);
+          if(data.passHash) localStorage.setItem(K.pass, data.passHash);
+          saveLocalOnly();
+          renderAll();
+          if($('settingsModal').classList.contains('hidden') === false) renderWaList();
+        }
+        setSyncBadge('Firebase ✓', true);
+        if(showAlert) alert('تمت المزامنة مع Firebase بنجاح ✅');
+      }catch(e){
+        setSyncBadge('خطأ اتصال', false);
+        if(showAlert) alert('تعذر الاتصال بـ Firebase. تأكد من الرابط ومن قواعد القراءة/الكتابة.');
+      }
+    }
+
+    function saveFirebaseSettings(){
+      fbUrl = $('fbUrlInput').value.trim().replace(/\/+$/,'');
+      fbRoom = ($('fbRoomInput').value.trim() || 'aman-electronics').replace(/[^a-zA-Z0-9_-]/g,'-');
+      localStorage.setItem(K.fbUrl, fbUrl);
+      localStorage.setItem(K.fbRoom, fbRoom);
+      if(fbUrl) syncFromFirebase(true);
+      else setSyncBadge('محلي', false);
+    }
+
+    function saveLocalOnly(){
+      try{
+        localStorage.setItem(K.stock, JSON.stringify(items));
+        localStorage.setItem(K.sales, JSON.stringify(sales));
+        localStorage.setItem(K.inv, JSON.stringify(invoices));
+        localStorage.setItem(K.arch, JSON.stringify(archive));
+        localStorage.setItem(K.waList, JSON.stringify(waNumbers));
+        localStorage.setItem(K.lim, String(lowStockLimit));
+      }catch(e){ alert('الذاكرة ممتلئة، صدّر نسخة احتياطية.'); }
+    }
+
+    function saveAll(){
+      saveLocalOnly();
+      renderAll();
+      pushToFirebase();
+    }
+
+    async function sha256(t){
+      const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+      return Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,'0')).join('');
+    }
+    async function ensurePass(){ if(!localStorage.getItem(K.pass)) localStorage.setItem(K.pass, await sha256('1234')); }
+    async function verifyPass(msg='أدخل كلمة المرور (الافتراضية: 1234):'){
+      await ensurePass();
+      const inp = prompt(msg); if(inp===null) return false;
+      const ok = (await sha256(inp)) === localStorage.getItem(K.pass);
+      if(!ok) alert('كلمة المرور غير صحيحة');
+      return ok;
+    }
+    async function changeArchivePassword(){
+      if(!(await verifyPass('أدخل كلمة المرور الحالية:'))) return;
+      const next = prompt('كلمة المرور الجديدة (4 أحرف على الأقل):');
+      if(!next || next.trim().length<4) return alert('قصيرة جداً');
+      localStorage.setItem(K.pass, await sha256(next.trim()));
+      pushToFirebase();
+      alert('تم التغيير ✅');
+    }
+
+    function openSettings(){
+      renderWaList();
+      $('fbUrlInput').value = fbUrl;
+      $('fbRoomInput').value = fbRoom;
+      $('lowStockLimit').value = lowStockLimit;
+      $('waAutoSend').checked = localStorage.getItem(K.waAuto)==='true';
+      $('settingsModal').classList.remove('hidden');
+    }
+    function closeSettings(){ $('settingsModal').classList.add('hidden'); }
+    $('lowStockLimit').onchange = () => { lowStockLimit = Math.max(1, Number($('lowStockLimit').value)||3); saveAll(); };
+    $('waAutoSend').onchange = () => localStorage.setItem(K.waAuto, String($('waAutoSend').checked));
+
+    // إدارة أرقام الواتساب المحمية بكلمة مرور
+    function renderWaList(){
+      $('waList').innerHTML = waNumbers.length ? waNumbers.map((n,i)=>`
+        <div class="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border text-xs">
+          <span dir="ltr" class="font-bold">واتساب ${i+1}: ${n}</span>
+          <div class="flex gap-1">
+            <button onclick="editWaNumber(${i})" class="text-blue-600 px-1.5 py-0.5 font-bold">تعديل</button>
+            <button onclick="deleteWaNumber(${i})" class="text-red-600 px-1.5 py-0.5 font-bold">حذف</button>
+          </div>
+        </div>`).join('') : '<p class="text-[11px] text-slate-500">لا توجد أرقام مضافة بعد.</p>';
+    }
+    function addWaNumber(){
+      const num = $('newWaInput').value.replace(/\D/g,'');
+      if(num.length<8) return alert('أدخل رقماً دولياً صحيحاً (مثال: 2135XXXXXXXX)');
+      if(waNumbers.includes(num)) return alert('الرقم موجود مسبقاً');
+      waNumbers.push(num); $('newWaInput').value = ''; saveAll(); renderWaList();
+    }
+    async function editWaNumber(i){
+      if(!(await verifyPass('تعديل رقم الواتساب يتطلب كلمة المرور:'))) return;
+      const next = prompt('أدخل الرقم الجديد:', waNumbers[i]);
+      if(next===null) return;
+      const clean = next.replace(/\D/g,'');
+      if(clean.length<8) return alert('رقم غير صالح');
+      waNumbers[i] = clean; saveAll(); renderWaList();
+    }
+    async function deleteWaNumber(i){
+      if(!(await verifyPass('حذف رقم الواتساب يتطلب كلمة المرور:'))) return;
+      waNumbers.splice(i,1); saveAll(); renderWaList();
+    }
+
+    function sendInvoiceToWhatsApp(inv){
+      if(!waNumbers.length) return alert('أضف رقم واتساب من أيقونة الترس ⚙️ أولاً');
+      const today = new Date().toISOString().slice(0,10);
+      const todayTotal = sales.filter(s=>s.date===today).reduce((a,s)=>a+s.price,0);
+      const text = encodeURIComponent([
+        `🧾 فاتورة - أمان إلكترونيكس`,
+        `📅 ${inv.date} (${inv.time||''})`,
+        ...inv.lines.map(l=>`• ${l.name} × ${l.qty} = ${fmt(l.price*l.qty)}`),
+        `💰 المجموع: ${fmt(inv.total)}`,
+        `📊 مبيعات اليوم: ${fmt(todayTotal)}`
+      ].join('\n'));
+      waNumbers.forEach(phone => window.open(`https://wa.me/${phone}?text=${text}`, '_blank', 'noopener,noreferrer'));
+    }
+    function sendLastInvoiceToWhatsApp(){ if(invoices.length) sendInvoiceToWhatsApp(invoices[0]); }
+
+    async function startCamera(){
+      stopCamera();
+      try{
+        cameraStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+        $('video').srcObject = cameraStream; $('video').classList.remove('hidden'); $('startCamBtn').classList.add('hidden');
+        $('snapSellBtn').classList.toggle('hidden', currentTab!=='sell');
+        $('snapAddBtn').classList.toggle('hidden', currentTab!=='add');
+        $('camStatus').textContent = currentTab==='sell' ? 'صوّر السلعة لإضافتها للسلة' : 'صوّر السلعة الجديدة';
+      }catch(e){ $('camStatus').textContent = 'تعذر فتح الكاميرا (تأكد من HTTPS أو localhost)'; $('startCamBtn').classList.remove('hidden'); }
+    }
+    function stopCamera(){
+      if(cameraStream){ cameraStream.getTracks().forEach(t=>t.stop()); cameraStream=null; }
+      $('video').classList.add('hidden'); $('snapSellBtn').classList.add('hidden'); $('snapAddBtn').classList.add('hidden');
+    }
+    function extractFrame(){
+      const v = $('video'); if(!v.videoWidth) return null;
+      const m = Math.min(v.videoWidth, v.videoHeight), sx=(v.videoWidth-m)/2, sy=(v.videoHeight-m)/2;
+      const c1 = document.createElement('canvas'); c1.width=c1.height=200; c1.getContext('2d').drawImage(v,sx,sy,m,m,0,0,200,200);
+      const c2 = document.createElement('canvas'); c2.width=c2.height=16; c2.getContext('2d').drawImage(v,sx,sy,m,m,0,0,16,16);
+      const p = c2.getContext('2d').getImageData(0,0,16,16).data, sig=[];
+      for(let i=0;i<p.length;i+=4) sig.push(.299*p[i]+.587*p[i+1]+.114*p[i+2]);
+      return {dataUrl:c1.toDataURL('image/jpeg',0.5), signature:sig};
+    }
+    function simScore(a,b){
+      if(!a||!b||a.length!==b.length) return 0;
+      let d=0; for(let i=0;i<a.length;i++) d+=Math.abs(a[i]-b[i]);
+      return Math.max(0, Math.round((1-(d/a.length)/255)*100));
+    }
+    function captureForAdd(){
+      const f = extractFrame(); if(!f) return;
+      currentPhotoData=f.dataUrl; currentSignature=f.signature;
+      $('previewImg').src=f.dataUrl; $('previewImg').classList.remove('hidden');
+      stopCamera(); $('startCamBtn').classList.remove('hidden'); $('camStatus').textContent='تم الالتقاط ✅';
+    }
+    function captureForCart(){
+      const f = extractFrame(); if(!f) return;
+      $('previewImg').src=f.dataUrl; $('previewImg').classList.remove('hidden');
+      const ranked = items.filter(i=>i.signature).map(item=>({item,s:simScore(f.signature,item.signature)})).sort((a,b)=>b.s-a.s).slice(0,3);
+      $('matchResults').innerHTML = ranked.map(({item,s})=>`
+        <div class="flex items-center justify-between p-2 rounded-xl border bg-slate-50 text-xs">
+          <div class="flex items-center gap-2 min-w-0">
+            ${item.image?`<img src="${item.image}" class="w-10 h-10 rounded object-cover"/>`:''}
+            <div class="truncate"><b>${item.name}</b><br>${fmt(item.price)} | متوفر:${item.qty} | ${s}%</div>
+          </div>
+          <button onclick="addToCart(${item.id})" ${item.qty<=0?'disabled':''} class="bg-blue-600 disabled:bg-slate-300 text-white px-2.5 py-1.5 rounded-lg font-bold">+ للسلة</button>
+        </div>`).join('') || '<p class="text-xs text-slate-500">لا توجد سلع بصور.</p>';
+      $('sellMatchesSection').classList.remove('hidden');
+    }
+
+    function addToCart(id){
+      const it=items.find(i=>i.id===id); if(!it||it.qty<=0) return;
+      const ex=cart.find(c=>c.itemId===id); ex ? ex.qty++ : cart.push({itemId:id,qty:1});
+      renderAll();
+    }
+    function addManualToCart(){ const id=Number($('manualItemSelect').value); if(id){ addToCart(id); $('manualItemSelect').value=''; } }
+    function changeCartQty(id,d){ const i=cart.findIndex(c=>c.itemId===id); if(i>-1){ cart[i].qty+=d; if(cart[i].qty<=0) cart.splice(i,1); renderAll(); } }
+    function removeFromCart(id){ cart=cart.filter(c=>c.itemId!==id); renderAll(); }
+    function clearCart(){ cart=[]; renderAll(); }
+
+    function confirmInvoice(){
+      if(!cart.length) return;
+      for(const r of cart){ const it=items.find(i=>i.id===r.itemId); if(!it||r.qty>it.qty) return alert('الكمية تتجاوز المخزون'); }
+      const now=new Date(), dateStr=now.toISOString().slice(0,10), timeStr=now.toLocaleTimeString('ar-DZ',{hour:'2-digit',minute:'2-digit'}), invId=Date.now();
+      let total=0; const lines=[];
+      for(const r of cart){
+        const it=items.find(i=>i.id===r.itemId); it.qty-=r.qty;
+        const lt=it.price*r.qty; total+=lt;
+        lines.push({itemId:it.id,name:it.name,price:it.price,qty:r.qty});
+        sales.unshift({id:invId+Math.random(),itemId:it.id,name:it.name,price:lt,date:dateStr});
+        archive.unshift({entryId:`${invId}-${it.id}-${Math.random().toString(36).slice(2,5)}`,invoiceId:invId,name:it.name,qty:r.qty,total:lt,image:it.image||'',date:dateStr,time:timeStr});
+      }
+      const inv={id:invId,date:dateStr,time:timeStr,total,lines};
+      invoices.unshift(inv); cart=[]; saveAll();
+      if(localStorage.getItem(K.waAuto)==='true' && waNumbers.length) sendInvoiceToWhatsApp(inv);
+    }
+
+    async function undoLastInvoiceProtected(){
+      if(!invoices.length || !(await verifyPass('التراجع يتطلب كلمة المرور:'))) return;
+      const last=invoices.shift();
+      last.lines.forEach(l=>{ const it=items.find(i=>i.id===l.itemId); if(it) it.qty+=l.qty; });
+      archive=archive.filter(a=>a.invoiceId!==last.id);
+      saveAll();
+    }
+    async function toggleArchiveLock(){
+      if(archiveUnlocked){ archiveUnlocked=false; return renderArchive(); }
+      if(await verifyPass('أدخل كلمة مرور الأرشيف:')) { archiveUnlocked=true; renderArchive(); }
+    }
+    async function deleteArchiveEntry(id){
+      if(!(await verifyPass('حذف من الأرشيف يتطلب كلمة المرور:'))) return;
+      archive=archive.filter(a=>a.entryId!==id); saveAll();
+    }
+
+    $('addForm').onsubmit = e => {
+      e.preventDefault();
+      items.unshift({id:Date.now(),name:$('itemName').value.trim()||`سلعة #${items.length+1}`,price:Number($('itemPrice').value),qty:Number($('itemQty').value),image:currentPhotoData,signature:currentSignature});
+      e.target.reset(); $('itemQty').value=1; currentPhotoData=''; currentSignature=null; $('previewImg').classList.add('hidden');
+      saveAll(); setTab('sell');
+    };
+
+    function setTab(t){
+      currentTab=t;
+      ['sell','all','low','add','archive'].forEach(x=>$(`tab-${x}`).className=x===t?'flex-1 py-2 rounded-lg bg-slate-900 text-white':'flex-1 py-2 rounded-lg text-slate-600');
+      $('cameraBox').classList.toggle('hidden', t!=='sell'&&t!=='add');
+      $('sellMatchesSection').classList.toggle('hidden', t!=='sell');
+      $('auditCartSection').classList.toggle('hidden', t!=='sell');
+      $('section-add').classList.toggle('hidden', t!=='add');
+      $('listControls').classList.toggle('hidden', t!=='all'&&t!=='low');
+      $('section-archive').classList.toggle('hidden', t!=='archive');
+      (t==='sell'||t==='add') ? startCamera() : stopCamera();
+      renderAll();
+    }
+
+    function showManualSalePreview(it, remaining){
+      const card = $('lastManualSaleCard'), img = $('lastSaleImg'), fb = $('lastSaleFallback');
+      if(it.image){ img.src = it.image; img.classList.remove('hidden'); fb.classList.add('hidden'); }
+      else { img.classList.add('hidden'); fb.classList.remove('hidden'); }
+      $('lastSaleText').textContent = `${it.name} — ${fmt(it.price)} (المتبقي: ${remaining})`;
+      card.classList.remove('hidden');
+    }
+
+    function updateQty(id,d){
+      const it=items.find(i=>i.id===id); if(!it) return;
+      if(d<0 && it.qty>0){
+        const now=new Date(), ds=now.toISOString().slice(0,10), ts=now.toLocaleTimeString('ar-DZ',{hour:'2-digit',minute:'2-digit'});
+        const remaining = Math.max(0, it.qty-1);
+        sales.unshift({id:Date.now(),itemId:it.id,name:it.name,price:it.price,date:ds});
+        archive.unshift({entryId:`${Date.now()}-${it.id}`,invoiceId:null,name:it.name,qty:1,total:it.price,image:it.image||'',date:ds,time:ts});
+        it.qty = remaining;
+        showManualSalePreview(it, remaining);
+        saveAll();
+        return;
+      }
+      it.qty=Math.max(0,it.qty+d); saveAll();
+    }
+    function deleteItem(id){ if(confirm('حذف من المخزون؟')){ items=items.filter(i=>i.id!==id); cart=cart.filter(c=>c.itemId!==id); saveAll(); } }
+
+    function exportData(){
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(new Blob([JSON.stringify({items,sales,invoices,archive,waNumbers,lowStockLimit},null,2)],{type:'application/json'}));
+      a.download=`aman-${new Date().toISOString().slice(0,10)}.json`; a.click();
+    }
+    function importData(ev){
+      const file = ev.target.files[0]; if(!file) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        try{
+          const d = JSON.parse(e.target.result);
+          if(Array.isArray(d.items)) items = d.items;
+          if(Array.isArray(d.sales)) sales = d.sales;
+          if(Array.isArray(d.invoices)) invoices = d.invoices;
+          if(Array.isArray(d.archive)) archive = d.archive;
+          if(Array.isArray(d.waNumbers)) waNumbers = d.waNumbers;
+          if(d.lowStockLimit) lowStockLimit = Number(d.lowStockLimit);
+          saveAll(); alert('تم استيراد البيانات بنجاح ✅');
+        }catch(err){ alert('ملف JSON غير صالح'); }
+      };
+      reader.readAsText(file);
+    }
+
+    $('searchInput').oninput = renderList;
+    $('archiveSearch').oninput = renderArchive;
+
+    function renderStats(){
+      const today=new Date().toISOString().slice(0,10);
+      $('totalValue').textContent=fmt(items.reduce((s,i)=>s+i.price*i.qty,0));
+      $('todaySales').textContent=fmt(sales.filter(s=>s.date===today).reduce((s,x)=>s+x.price,0));
+      $('totalQty').textContent=items.reduce((s,i)=>s+i.qty,0);
+      $('lowStockCount').textContent=items.filter(i=>i.qty<=lowStockLimit).length;
+      $('cartBadge').textContent=cart.reduce((s,c)=>s+c.qty,0);
+      $('waLastBtn').classList.toggle('hidden', !invoices.length);
+      $('undoInvoiceBtn').classList.toggle('hidden', !invoices.length);
+      $('clearCartBtn').classList.toggle('hidden', !cart.length);
+    }
+    function renderCart(){
+      $('manualItemSelect').innerHTML='<option value="">إضافة يدوية...</option>'+items.map(i=>`<option value="${i.id}">${i.name} (${fmt(i.price)} - ${i.qty})</option>`).join('');
+      if(!cart.length){ $('cartItems').innerHTML='<p class="text-xs text-slate-400 text-center py-2">السلة فارغة</p>'; $('cartTotal').textContent=fmt(0); $('confirmInvoiceBtn').disabled=true; $('cartWarning').classList.add('hidden'); return; }
+      let tot=0, bad=false;
+      $('cartItems').innerHTML=cart.map(r=>{
+        const it=items.find(i=>i.id===r.itemId); if(!it) return '';
+        const ex=r.qty>it.qty; if(ex) bad=true; tot+=it.price*r.qty;
+        return `<div class="flex items-center justify-between p-2 rounded-lg border ${ex?'border-red-300 bg-red-50':'bg-slate-50'} text-xs">
+          <div><b>${it.name}</b><br>${fmt(it.price)} × ${r.qty} = <b class="text-emerald-700">${fmt(it.price*r.qty)}</b></div>
+          <div class="flex items-center gap-1">
+            <button onclick="changeCartQty(${it.id},-1)" class="w-6 h-6 rounded bg-amber-100 font-bold">−</button>
+            <span class="w-5 text-center font-bold">${r.qty}</span>
+            <button onclick="changeCartQty(${it.id},1)" class="w-6 h-6 rounded bg-emerald-100 font-bold">+</button>
+            <button onclick="removeFromCart(${it.id})" class="text-red-600 px-1">✕</button>
+          </div></div>`;
+      }).join('');
+      $('cartTotal').textContent=fmt(tot); $('confirmInvoiceBtn').disabled=bad;
+      $('cartWarning').classList.toggle('hidden',!bad); $('cartWarning').textContent='الكمية تتجاوز المخزون!';
+    }
+    function renderList(){
+      const q=$('searchInput').value.trim().toLowerCase();
+      let list=(currentTab==='low'?items.filter(i=>i.qty<=lowStockLimit):items).filter(i=>!q||i.name.toLowerCase().includes(q));
+      $('itemsList').innerHTML=list.map(it=>`
+        <div class="bg-white rounded-xl p-2.5 border ${it.qty<=lowStockLimit?'border-red-300 bg-red-50/40':''} flex gap-2.5 items-center text-xs">
+          ${it.image?`<img src="${it.image}" class="w-14 h-14 rounded-lg object-cover shrink-0"/>`:'<div class="w-14 h-14 rounded-lg bg-slate-100 flex items-center justify-center">📦</div>'}
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-1"><b class="truncate">${it.name}</b>${it.qty<=lowStockLimit?'<span class="text-[10px] bg-red-100 text-red-700 px-1.5 rounded-full">Stock faible</span>':''}</div>
+            <p class="text-slate-500">${fmt(it.price)} | <b class="text-emerald-700">${fmt(it.price*it.qty)}</b></p>
+            <div class="flex items-center gap-1.5 mt-1">
+              <button onclick="updateQty(${it.id},-1)" class="w-7 h-7 rounded bg-amber-100 font-bold">−</button>
+              <span class="w-6 text-center font-bold">${it.qty}</span>
+              <button onclick="updateQty(${it.id},1)" class="w-7 h-7 rounded bg-emerald-100 font-bold">+</button>
+              <button onclick="deleteItem(${it.id})" class="mr-auto text-red-600 font-bold">حذف</button>
+            </div>
+          </div>
+        </div>`).join('') || '<p class="text-center text-xs text-slate-400 py-4">لا توجد سلع</p>';
+    }
+    function renderArchive(){
+      const q=$('archiveSearch').value.trim().toLowerCase();
+      const f=archive.filter(a=>!q||a.name.toLowerCase().includes(q)||a.date.includes(q));
+      $('archiveTotal').textContent=fmt(f.reduce((s,a)=>s+a.total,0));
+      $('unlockBtn').textContent=archiveUnlocked?'🔒 قفل':'🔓 فتح القفل';
+      $('archiveList').innerHTML=f.map(e=>`
+        <div class="flex items-center justify-between gap-2 p-2 rounded-xl border bg-slate-50 text-xs">
+          <div class="flex items-center gap-2 min-w-0">
+            ${e.image?`<img src="${e.image}" class="w-12 h-12 rounded object-cover"/>`:''}
+            <div class="truncate"><b>${e.name}</b><br>${e.date} • ${e.time} | ×${e.qty} | <b class="text-emerald-700">${fmt(e.total)}</b></div>
+          </div>
+          ${archiveUnlocked?`<button onclick="deleteArchiveEntry('${e.entryId}')" class="bg-red-100 text-red-700 px-2 py-1 rounded font-bold">حذف</button>`:'<span class="text-[10px] bg-slate-200 px-2 py-0.5 rounded-full">🔒</span>'}
+        </div>`).join('') || '<p class="text-center text-xs text-slate-400 py-4">لا يوجد أرشيف</p>';
+    }
+    function renderAll(){ renderStats(); renderCart(); renderList(); renderArchive(); }
+
+    ensurePass();
+    if(fbUrl) syncFromFirebase(false);
+    setTab('sell');
+  </script>
+</body>
+</html>
